@@ -29,7 +29,7 @@ What the user asks for on one Variable: a Value by code or label, several Values
 _Avoid_: filter, query
 
 **Folded match**:
-How user text is compared with codes and labels: ignoring case and accents, so `"cas"` matches `"čas"`. Selections (Variables, Values, glob patterns) use this rule. In a Selection, the first tier with any hit wins: code ignoring case, then label ignoring case, then code folded, then label folded. If that tier has more than one distinct candidate, the Selection is ambiguous and raises a `QueryError`. A glob selects every match and is never ambiguous.
+How user text is compared with codes and labels: ignoring case and accents, so `"cas"` matches `"čas"`. Selections (Variables, Values, glob patterns) use this rule. In a Selection, the first tier with any hit wins: code ignoring case, then label ignoring case, then code folded, then label folded. If that tier has more than one distinct candidate, the Selection is ambiguous and raises a `QueryError`. A glob selects every match and is never ambiguous; it is used only when the text is not an exact code or label, so `"Rain [mm]"` selects that label.
 _Avoid_: fuzzy match, normalised match
 
 **Record**:
