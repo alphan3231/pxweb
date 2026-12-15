@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -18,7 +18,7 @@ Selection = str | int | Iterable[str | int]
 
 @dataclass
 class Resolved:
-    """A selection for one variable: explicit value codes, or the first N via ``top``."""
+    """A selection for one variable: its ``variable``, and either explicit value ``codes`` or the first ``top`` values."""
 
     variable: Variable
     codes: list[str] | None = None
@@ -26,30 +26,33 @@ class Resolved:
 
     @property
     def count(self) -> int:
+        """Returns how many values the selection covers."""
         return min(self.top, len(self.variable.values)) if self.top is not None else len(self.codes or ())
 
     def to_json(self) -> dict[str, Any]:
+        """Returns the selection as one item of a PxWeb query."""
         if self.top is not None:
             return {"code": self.variable.code, "selection": {"filter": "top", "values": [str(self.top)]}}
         return {"code": self.variable.code, "selection": {"filter": "item", "values": list(self.codes or ())}}
 
 
 def fold(s: str) -> str:
-    """Case- and accent-insensitive form (also stripped), so ' cas' matches 'Čas'."""
-    return "".join(c for c in unicodedata.normalize("NFKD", _casefold(s)) if not unicodedata.combining(c))
+    """Returns ``s`` stripped, case-folded and without accents, so ' cas' and 'Čas' fold to the same text."""
+    return "".join(c for c in unicodedata.normalize("NFKD", _strip_and_casefold(s)) if not unicodedata.combining(c))
 
 
-def _casefold(s: str) -> str:
+def _strip_and_casefold(s: str) -> str:
+    """Returns ``s`` stripped and case-folded."""
     return s.casefold().strip()
 
 
 def _matches(key: str, candidates: Iterable[tuple[T, str, str]]) -> list[T]:
-    """Items whose code or label matches ``key``, from the first tier that has any.
+    """Returns the items whose code or label matches ``key``, from the first tier that has any.
 
     Tiers, in order: code ignoring case, label ignoring case, code folded, label folded.
     """
     triples = list(candidates)
-    for norm in (_casefold, fold):
+    for norm in (_strip_and_casefold, fold):
         k = norm(key)
         for hits in ([i for i, code, _ in triples if norm(code) == k], [i for i, _, label in triples if norm(label) == k]):
             if hits:
@@ -57,15 +60,19 @@ def _matches(key: str, candidates: Iterable[tuple[T, str, str]]) -> list[T]:
     return []
 
 
-def _ambiguous(key: str, where: str, labels: Iterable[str]) -> QueryError:
+def _build_ambiguity_error(key: str, where: str, labels: Iterable[str]) -> QueryError:
+    """Returns the error saying ``key`` matches several ``labels`` in ``where``."""
     return QueryError(f"{key!r} is ambiguous in {where}: matches {', '.join(repr(t) for t in labels)}")
 
 
 def find_variable(meta: TableMetadata, key: str) -> Variable:
-    """Match a variable by code or label (see ``_matches`` and "Folded match" in GLOSSARY.md)."""
+    """Returns the variable whose code or label matches ``key`` (see ``_matches`` and "Folded match" in GLOSSARY.md).
+
+    :raises QueryError: If no variable matches, or several do.
+    """
     hits = _matches(key, ((v, v.code, v.text) for v in meta.variables))
     if len(hits) > 1:
-        raise _ambiguous(key, repr(meta.title), (v.text for v in hits))
+        raise _build_ambiguity_error(key, repr(meta.title), (v.text for v in hits))
     if hits:
         return hits[0]
     choices = ", ".join(repr(v.text) for v in meta.variables)
@@ -73,6 +80,7 @@ def find_variable(meta: TableMetadata, key: str) -> Variable:
 
 
 def _resolve_values(var: Variable, wanted: Iterable[str | int]) -> list[str]:
+    """Returns the value codes of ``var`` that ``wanted`` (codes, labels or glob patterns) selects, without duplicates."""
     pairs = list(zip(var.values, var.value_texts, strict=True))
     out: list[str] = []
     for item in wanted:
@@ -91,16 +99,18 @@ def _resolve_values(var: Variable, wanted: Iterable[str | int]) -> list[str]:
             raise QueryError(f"{w!r} is not a value of {var.text!r}. Values: {sample}{more}")
         if len(hits) > 1:
             labels = var.labels()
-            raise _ambiguous(w, repr(var.text), (labels[c] for c in hits))
+            raise _build_ambiguity_error(w, repr(var.text), (labels[c] for c in hits))
         out.append(hits[0])
     return list(dict.fromkeys(out))  # dedupe, keep order
 
 
 def resolve(meta: TableMetadata, selections: Mapping[str, Selection] | None = None) -> list[Resolved]:
-    """Resolve selections against metadata. Variables not mentioned select all their values.
+    """Returns one :class:`Resolved` per variable of ``meta``; variables not mentioned select all their values.
 
-    A selection is a value code or label, a list of them, a glob pattern (``"20*"``),
-    ``"*"`` for everything, or ``"top:N"`` for the first N values in table order.
+    :param meta: The table's metadata.
+    :param selections: Maps a variable to a value code or label, a list of them, a glob pattern (``"20*"``),
+        ``"*"`` for everything, or ``"top:N"`` for the first N values in table order.
+    :raises QueryError: If a selection matches no variable or value, or is ambiguous.
     """
     selections = dict(selections or {})
     chosen: dict[str, Resolved] = {}
@@ -121,17 +131,21 @@ def resolve(meta: TableMetadata, selections: Mapping[str, Selection] | None = No
     return [chosen.get(v.code) or Resolved(v, codes=list(v.values)) for v in meta.variables]
 
 
-def cell_count(resolved: list[Resolved]) -> int:
+def cell_count(resolved: Sequence[Resolved]) -> int:
+    """Returns the number of cells the query asks for."""
     n = 1
     for r in resolved:
         n *= r.count
     return n
 
 
-def split(resolved: list[Resolved], max_cells: int) -> list[list[Resolved]]:
-    """Split a query into chunks of at most ``max_cells`` cells by chunking the largest item dimensions."""
+def split(resolved: Sequence[Resolved], max_cells: int) -> list[list[Resolved]]:
+    """Returns the query split into chunks of at most ``max_cells`` cells, by chunking the largest item dimension.
+
+    :raises QueryError: If the query is over the limit and no dimension can be split.
+    """
     if cell_count(resolved) <= max_cells:
-        return [resolved]
+        return [list(resolved)]
     candidates = [i for i, r in enumerate(resolved) if r.codes is not None and len(r.codes) > 1]
     if not candidates:
         raise QueryError(f"Query of {cell_count(resolved)} cells exceeds the server limit of {max_cells} and cannot be split")
