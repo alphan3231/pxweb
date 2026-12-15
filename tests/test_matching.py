@@ -50,3 +50,8 @@ def test_variables_colliding_when_folded_are_ambiguous() -> None:
     assert resolve(m, {"šola": "1"})[0].codes == ["1"]  # exact match wins
     with pytest.raises(QueryError, match=r"'sóla' is ambiguous.*'ŠOLA', 'SOLA'"):
         resolve(m, {"sóla": "1"})
+
+
+def test_label_with_glob_characters_is_selected_by_exact_label() -> None:
+    m = meta("Temperature [°C]", "Rain [mm]")
+    assert picked(m, "Rain [mm]") == ["1"]
