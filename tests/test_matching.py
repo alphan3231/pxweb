@@ -52,6 +52,12 @@ def test_variables_colliding_when_folded_are_ambiguous() -> None:
         resolve(m, {"sóla": "1"})
 
 
+@pytest.mark.parametrize("sel", ["top:0", "top:-1"])
+def test_top_below_one_is_rejected(sel: str) -> None:
+    with pytest.raises(QueryError, match="Bad top selection"):
+        picked(meta("a", "b"), sel)
+
+
 def test_label_with_glob_characters_is_selected_by_exact_label() -> None:
     m = meta("Temperature [°C]", "Rain [mm]")
     assert picked(m, "Rain [mm]") == ["1"]

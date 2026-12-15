@@ -112,7 +112,7 @@ def resolve(meta: TableMetadata, selections: Mapping[str, Selection] | None = No
 
     :param meta: The table's metadata.
     :param selections: Maps a variable to a value code or label, a list of them, a glob pattern (``"20*"``),
-        ``"*"`` for everything, or ``"top:N"`` for the first N values in table order.
+        ``"*"`` for everything, or ``"top:N"`` (N >= 1) for the first N values in table order.
     :raises QueryError: If a selection matches no variable or value, or is ambiguous.
     """
     selections = dict(selections or {})
@@ -124,6 +124,8 @@ def resolve(meta: TableMetadata, selections: Mapping[str, Selection] | None = No
                 n = int(sel[4:])
             except ValueError:
                 raise QueryError(f"Bad top selection {sel!r}; use 'top:<N>'") from None
+            if n < 1:
+                raise QueryError(f"Bad top selection {sel!r}; use 'top:<N>' with N a positive integer")
             chosen[var.code] = Resolved(var, top=n)
             continue
         items = [sel] if isinstance(sel, (str, int)) else list(sel)
