@@ -16,4 +16,8 @@ Single-context: one root `GLOSSARY.md` plus `docs/adr/`. See `docs/agents/domain
 
 ### Checks
 
-The checks CI runs (`.github/workflows/ci.yml`): `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest`. While iterating, run one test file: `uv run pytest tests/<file>.py`.
+The checks CI runs (`.github/workflows/ci.yml`): `uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest`. While iterating, run one test file: `uv run pytest tests/<file>.py`.
+
+### Coding standards
+
+The Python standards every change follows are in `CODING_STANDARDS.md`.

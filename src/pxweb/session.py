@@ -50,6 +50,7 @@ class Session:
     """
 
     def __init__(self, http: httpx.Client, config_url: str, *, retries: int, clock: Clock = SYSTEM_CLOCK):
+        """Creates a session sending through ``http``, reading limits from ``config_url`` and retrying up to ``retries`` times."""
         self._http = http
         self._config_url = config_url
         self._retries = retries
@@ -60,13 +61,14 @@ class Session:
 
     @property
     def limits(self) -> ServerLimits:
-        """The server's limits, fetched from ``?config`` on first use."""
+        """Returns the server's limits, fetched from ``?config`` on first use."""
         if self._limits is not None:  # set once, never changes: no need to wait behind a sleeping caller
             return self._limits
         with self._lock:
             return self._ensure_limits()
 
     def _ensure_limits(self) -> ServerLimits:
+        """Returns the server's limits, fetching them once; falls back to the defaults if the fetch fails."""
         if self._limits is None:
             # One short attempt, no retries: the defaults are safe, and a broken config
             # endpoint must not delay the real request.
@@ -80,7 +82,7 @@ class Session:
         return self._limits
 
     def _acquire(self) -> None:
-        """Wait until another call fits in the sliding rate-limit window, then record it.
+        """Waits until another call fits in the sliding rate-limit window, then record it.
 
         Holds the lock while sleeping, so threads sharing a session take turns.
         """
@@ -96,7 +98,10 @@ class Session:
             self._calls.append(self._clock.monotonic())
 
     def send(self, method: str, url: str, **kw: Any) -> httpx.Response:
-        """Send a request under the server's rate limit, retrying transient failures; raise :class:`APIError` on error."""
+        """Returns the response to a request sent under the server's rate limit, retrying transient failures.
+
+        :raises APIError: If the server answers with an error or the request keeps failing.
+        """
         attempt = 0
         while True:
             self._acquire()
@@ -114,7 +119,7 @@ class Session:
 
 
 def _raise_for_error(method: str, url: str, resp: httpx.Response) -> httpx.Response:
-    """Return ``resp``, or raise :class:`APIError` if it is an error response."""
+    """Returns ``resp``, or raises :class:`APIError` if it is an error response."""
     if resp.is_error:
         body = resp.text.strip()[:200] or resp.reason_phrase
         raise APIError(f"{method} {url} -> {resp.status_code}: {body}", resp.status_code)
@@ -122,7 +127,7 @@ def _raise_for_error(method: str, url: str, resp: httpx.Response) -> httpx.Respo
 
 
 def _retry_delay(resp: httpx.Response | None, attempt: int) -> float:
-    """``Retry-After`` in whole seconds (capped) if the server sent one, otherwise exponential backoff."""
+    """Returns the ``Retry-After`` in whole seconds (capped) if the server sent one, otherwise exponential backoff."""
     header = resp.headers.get("Retry-After", "").strip() if resp is not None else ""
     if header.isascii() and header.isdigit():
         return min(float(header), MAX_RETRY_AFTER)
