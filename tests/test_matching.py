@@ -50,3 +50,9 @@ def test_variables_colliding_when_folded_are_ambiguous() -> None:
     assert resolve(m, {"šola": "1"})[0].codes == ["1"]  # exact match wins
     with pytest.raises(QueryError, match=r"'sóla' is ambiguous.*'ŠOLA', 'SOLA'"):
         resolve(m, {"sóla": "1"})
+
+
+@pytest.mark.parametrize("sel", ["top:0", "top:-1"])
+def test_top_below_one_is_rejected(sel: str) -> None:
+    with pytest.raises(QueryError, match="Bad top selection"):
+        picked(meta("a", "b"), sel)
