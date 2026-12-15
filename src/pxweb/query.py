@@ -6,7 +6,7 @@ import fnmatch
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import Any, Generic, TypeVar
 
 from .errors import QueryError
 from .models import TableMetadata, Variable
@@ -46,15 +46,24 @@ def _strip_and_casefold(s: str) -> str:
     return s.casefold().strip()
 
 
-def _matches(key: str, candidates: Iterable[tuple[T, str, str]]) -> list[T]:
+@dataclass(frozen=True)
+class _Candidate(Generic[T]):
+    """Something a key can match: an ``item`` with its ``code`` and ``label``."""
+
+    item: T
+    code: str
+    label: str
+
+
+def _matches(key: str, candidates: Iterable[_Candidate[T]]) -> list[T]:
     """Returns the items whose code or label matches ``key``, from the first tier that has any.
 
     Tiers, in order: code ignoring case, label ignoring case, code folded, label folded.
     """
-    triples = list(candidates)
+    options = list(candidates)
     for norm in (_strip_and_casefold, fold):
         k = norm(key)
-        for hits in ([i for i, code, _ in triples if norm(code) == k], [i for i, _, label in triples if norm(label) == k]):
+        for hits in ([c.item for c in options if norm(c.code) == k], [c.item for c in options if norm(c.label) == k]):
             if hits:
                 return list(dict.fromkeys(hits))
     return []
@@ -70,7 +79,7 @@ def find_variable(meta: TableMetadata, key: str) -> Variable:
 
     :raises QueryError: If no variable matches, or several do.
     """
-    hits = _matches(key, ((v, v.code, v.text) for v in meta.variables))
+    hits = _matches(key, (_Candidate(v, v.code, v.text) for v in meta.variables))
     if len(hits) > 1:
         raise _build_ambiguity_error(key, repr(meta.title), (v.text for v in hits))
     if hits:
@@ -92,7 +101,7 @@ def _resolve_values(var: Variable, wanted: Iterable[str | int]) -> list[str]:
                 raise QueryError(f"Pattern {w!r} matches no value of {var.text!r}")
             out.extend(hits)
             continue
-        hits = _matches(w, ((c, c, t) for c, t in pairs))
+        hits = _matches(w, (_Candidate(c, c, t) for c, t in pairs))
         if not hits:
             sample = ", ".join(repr(t) for t in var.value_texts[:10])
             more = f" … ({len(var.values)} total)" if len(var.values) > 10 else ""

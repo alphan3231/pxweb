@@ -3,8 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from itertools import product
 from typing import Any
+
+
+@dataclass(frozen=True)
+class _Dimension:
+    """A dimension's ``label``, its ``category_codes`` in index order and its ``category_labels`` by code."""
+
+    label: str
+    category_codes: list[str]
+    category_labels: Mapping[str, str]
 
 
 def _ordered_categories(dim: Mapping[str, Any]) -> list[str]:
@@ -49,24 +59,24 @@ def to_records(dataset: Mapping[str, Any], *, codes: bool = False) -> list[dict[
     for s in sizes:
         n *= s
 
-    dims: list[tuple[str, list[str], Mapping[str, str]]] = []
+    dims: list[_Dimension] = []
     for dim_id in ids:
         dim = dataset["dimension"][dim_id]
         cats = _ordered_categories(dim)
         labels = dim["category"].get("label", {})
-        dims.append((dim.get("label", dim_id), cats, labels))
+        dims.append(_Dimension(label=dim.get("label", dim_id), category_codes=cats, category_labels=labels))
 
     values = _expand_cells(dataset.get("value"), n)
     statuses = _expand_cells(dataset.get("status"), n) if "status" in dataset else None
 
     records: list[dict[str, Any]] = []
-    for i, combo in enumerate(product(*(range(len(c)) for _, c, _ in dims))):
+    for i, combo in enumerate(product(*(range(len(d.category_codes)) for d in dims))):
         rec: dict[str, Any] = {}
-        for (label, cats, cat_labels), j in zip(dims, combo, strict=True):
-            code = cats[j]
-            rec[label] = cat_labels.get(code, code)
+        for dim, j in zip(dims, combo, strict=True):
+            code = dim.category_codes[j]
+            rec[dim.label] = dim.category_labels.get(code, code)
             if codes:
-                rec[f"{label}_code"] = code
+                rec[f"{dim.label}_code"] = code
         rec["value"] = values[i]
         if statuses is not None:
             rec["status"] = statuses[i]
