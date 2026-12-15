@@ -80,19 +80,22 @@ def find_variable(meta: TableMetadata, key: str) -> Variable:
 
 
 def _resolve_values(var: Variable, wanted: Iterable[str | int]) -> list[str]:
-    """Returns the value codes of ``var`` that ``wanted`` (codes, labels or glob patterns) selects, without duplicates."""
+    """Returns the value codes of ``var`` that ``wanted`` selects, without duplicates.
+
+    ``wanted`` holds codes, labels or glob patterns; an exact code or label wins over reading the text as a glob.
+    """
     pairs = list(zip(var.values, var.value_texts, strict=True))
     out: list[str] = []
     for item in wanted:
         w = str(item)
-        if any(ch in w for ch in "*?["):
-            pat = fold(w)
-            hits = [c for c, t in pairs if any(fnmatch.fnmatchcase(fold(s), pat) for s in (c, t))]
-            if not hits:
-                raise QueryError(f"Pattern {w!r} matches no value of {var.text!r}")
-            out.extend(hits)
-            continue
         hits = _matches(w, ((c, c, t) for c, t in pairs))
+        if not hits and any(ch in w for ch in "*?["):
+            pat = fold(w)
+            globbed = [c for c, t in pairs if any(fnmatch.fnmatchcase(fold(s), pat) for s in (c, t))]
+            if not globbed:
+                raise QueryError(f"Pattern {w!r} matches no value of {var.text!r}")
+            out.extend(globbed)
+            continue
         if not hits:
             sample = ", ".join(repr(t) for t in var.value_texts[:10])
             more = f" … ({len(var.values)} total)" if len(var.values) > 10 else ""

@@ -55,3 +55,8 @@ def test_variables_colliding_when_folded_are_ambiguous() -> None:
 def test_label_with_glob_characters_is_selected_by_exact_label() -> None:
     m = meta("Temperature [°C]", "Rain [mm]")
     assert picked(m, "Rain [mm]") == ["1"]
+
+
+def test_exact_label_that_is_also_a_glob_selects_only_that_value() -> None:
+    m = meta("[ab]", "a", "b")
+    assert picked(m, "[ab]") == ["0"]
