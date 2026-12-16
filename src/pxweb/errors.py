@@ -1,3 +1,6 @@
+"""Errors raised by this package."""
+
+
 class PxWebError(Exception):
     """Base class for all errors raised by this package."""
 

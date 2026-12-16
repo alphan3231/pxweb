@@ -68,9 +68,11 @@ class PxWebClient:
         self._http.close()
 
     def __enter__(self) -> PxWebClient:
+        """Returns this client, so it can be used in a ``with`` block."""
         return self
 
     def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> None:
+        """Closes the client when the ``with`` block ends."""
         self.close()
 
     def _build_url(self, path: str = "") -> str:
