@@ -25,8 +25,13 @@ RATE_LIMIT_MARGIN = 0.9
 class Clock(Protocol):
     """Time source for rate limiting and backoff; tests substitute a fake."""
 
-    def monotonic(self) -> float: ...
-    def sleep(self, seconds: float) -> None: ...
+    def monotonic(self) -> float:
+        """Returns the current time in seconds, from a clock that never goes backwards."""
+        ...
+
+    def sleep(self, seconds: float) -> None:
+        """Waits for ``seconds``."""
+        ...
 
 
 class _SystemClock:
