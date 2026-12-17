@@ -66,19 +66,22 @@ class Server:
         return [r for r in self.requests if r.url.query == b"config"]
 
 
-def make_session(server: Server, clock: FakeClock, retries: int = 3) -> Session:
-    return Session(httpx.Client(transport=httpx.MockTransport(server)), CONFIG_URL, retries=retries, clock=clock)
+def make_session(server: Server, retries: int = 3) -> Session:
+    return Session(httpx.Client(transport=httpx.MockTransport(server)), CONFIG_URL, retries=retries)
 
 
 @pytest.fixture
-def clock() -> FakeClock:
-    """A fresh fake clock."""
-    return FakeClock()
+def clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    """A fake clock standing in for ``time.monotonic`` and ``time.sleep`` as the session sees them."""
+    fake = FakeClock()
+    monkeypatch.setattr(time, "monotonic", fake.monotonic)
+    monkeypatch.setattr(time, "sleep", fake.sleep)
+    return fake
 
 
 def test_retryable_status_is_retried_then_succeeds(clock: FakeClock) -> None:
     server = Server(httpx.Response(503))
-    resp = make_session(server, clock).send("GET", URL)
+    resp = make_session(server).send("GET", URL)
     assert resp.status_code == 200
     assert len(server.data_requests) == 2
     assert clock.sleeps == [1]
@@ -91,14 +94,14 @@ def test_retryable_status_is_retried_then_succeeds(clock: FakeClock) -> None:
 )
 def test_each_retryable_failure_is_retried(clock: FakeClock, failure: httpx.Response | Exception) -> None:
     server = Server(failure)
-    assert make_session(server, clock).send("POST", URL, json={}).status_code == 200
+    assert make_session(server).send("POST", URL, json={}).status_code == 200
     assert len(server.data_requests) == 2
 
 
 def test_exhausted_retries_raise_api_error_with_status_and_back_off_exponentially(clock: FakeClock) -> None:
     server = Server(*[httpx.Response(503, text="busy")] * 4)
     with pytest.raises(APIError, match=r"GET .*Data -> 503: busy") as e:
-        make_session(server, clock, retries=3).send("GET", URL)
+        make_session(server, retries=3).send("GET", URL)
     assert e.value.status_code == 503
     assert len(server.data_requests) == 4
     assert clock.sleeps == [1, 2, 4]
@@ -107,14 +110,14 @@ def test_exhausted_retries_raise_api_error_with_status_and_back_off_exponentiall
 def test_exhausted_retries_on_transport_error_raise_api_error(clock: FakeClock) -> None:
     server = Server(*[httpx.ConnectError("refused")] * 4)
     with pytest.raises(APIError, match="failed: refused") as e:
-        make_session(server, clock, retries=3).send("GET", URL)
+        make_session(server, retries=3).send("GET", URL)
     assert e.value.status_code is None
 
 
 def test_non_retryable_error_is_not_retried(clock: FakeClock) -> None:
     server = Server(httpx.Response(500, text="bad query"))
     with pytest.raises(APIError, match="-> 500: bad query"):
-        make_session(server, clock).send("GET", URL)
+        make_session(server).send("GET", URL)
     assert len(server.data_requests) == 1
     assert clock.sleeps == []
 
@@ -132,22 +135,22 @@ def test_non_retryable_error_is_not_retried(clock: FakeClock) -> None:
 )
 def test_retry_after_whole_seconds_is_honoured_and_capped(clock: FakeClock, header: str | bytes, expected_sleeps: list[float]) -> None:
     server = Server(*[httpx.Response(429, headers=[(b"Retry-After", header if isinstance(header, bytes) else header.encode())])] * 3)
-    make_session(server, clock).send("GET", URL)
+    make_session(server).send("GET", URL)
     assert clock.sleeps == expected_sleeps
 
 
 def test_limits_come_from_server_config_with_max_cells_preferred(clock: FakeClock) -> None:
     server = Server(config={"maxValues": 1000, "maxCells": 5000, "maxCalls": 20, "timeWindow": 5})
-    assert make_session(server, clock).limits == ServerLimits(cell_limit=5000, max_calls=20, time_window=5.0)
+    assert make_session(server).limits == ServerLimits(cell_limit=5000, max_calls=20, time_window=5.0)
 
 
 def test_cell_limit_falls_back_to_max_values(clock: FakeClock) -> None:
-    assert make_session(Server(), clock).limits.cell_limit == 1000
+    assert make_session(Server()).limits.cell_limit == 1000
 
 
 def test_config_is_fetched_lazily_and_once(clock: FakeClock) -> None:
     server = Server()
-    session = make_session(server, clock)
+    session = make_session(server)
     assert server.requests == []
     for _ in range(5):
         session.send("GET", URL)
@@ -166,7 +169,7 @@ def test_failed_config_falls_back_to_defaults_at_once_and_warns(
 ) -> None:
     server = Server(config=config)
     with caplog.at_level(logging.WARNING, logger="pxweb"):
-        session = make_session(server, clock)
+        session = make_session(server)
         session.send("GET", URL)
         session.send("GET", URL)
     assert session.limits == DEFAULT_LIMITS
@@ -177,26 +180,26 @@ def test_failed_config_falls_back_to_defaults_at_once_and_warns(
 
 def test_successful_config_logs_nothing(clock: FakeClock, caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.DEBUG, logger="pxweb"):
-        make_session(Server(), clock).send("GET", URL)
+        make_session(Server()).send("GET", URL)
     assert not [r for r in caplog.records if r.name.startswith("pxweb")]
 
 
 def test_config_request_uses_short_timeout(clock: FakeClock) -> None:
     server = Server()
-    make_session(server, clock).send("GET", URL)
+    make_session(server).send("GET", URL)
     (cfg,) = server.config_requests
     assert cfg.extensions["timeout"]["read"] == CONFIG_TIMEOUT
 
 
 def test_rate_limit_allows_nine_tenths_of_max_calls_per_window_without_waiting(clock: FakeClock) -> None:
-    session = make_session(Server(), clock)  # maxCalls 10 per 10 s -> 9 allowed
+    session = make_session(Server())  # maxCalls 10 per 10 s -> 9 allowed
     for _ in range(9):
         session.send("GET", URL)
     assert clock.sleeps == []
 
 
 def test_rate_limit_waits_for_the_rest_of_the_window_when_full(clock: FakeClock) -> None:
-    session = make_session(Server(), clock)
+    session = make_session(Server())
     session.send("GET", URL)  # t=0
     clock.now = 4.0
     for _ in range(8):
@@ -206,7 +209,7 @@ def test_rate_limit_waits_for_the_rest_of_the_window_when_full(clock: FakeClock)
 
 
 def test_rate_limit_does_not_wait_once_the_window_has_passed(clock: FakeClock) -> None:
-    session = make_session(Server(), clock)
+    session = make_session(Server())
     for _ in range(9):
         session.send("GET", URL)
     clock.now = 10.0
@@ -216,7 +219,7 @@ def test_rate_limit_does_not_wait_once_the_window_has_passed(clock: FakeClock) -
 
 
 def test_rate_limit_allows_at_least_one_call(clock: FakeClock) -> None:
-    session = make_session(Server(config={"maxCalls": 1, "timeWindow": 10}), clock)
+    session = make_session(Server(config={"maxCalls": 1, "timeWindow": 10}))
     session.send("GET", URL)
     session.send("GET", URL)
     assert clock.sleeps == [10.0]
@@ -234,7 +237,7 @@ class SlowConfigServer(Server):
 
 def test_concurrent_first_calls_fetch_config_once(clock: FakeClock) -> None:
     server = SlowConfigServer(config={**CONFIG, "maxCalls": 1000})
-    session = make_session(server, clock)
+    session = make_session(server)
     threads = [threading.Thread(target=session.send, args=("GET", URL)) for _ in range(8)]
     for t in threads:
         t.start()
@@ -245,4 +248,4 @@ def test_concurrent_first_calls_fetch_config_once(clock: FakeClock) -> None:
 
 
 def test_zero_from_server_config_is_kept(clock: FakeClock) -> None:
-    assert make_session(Server(config={**CONFIG, "maxCalls": 0}), clock).limits.max_calls == 0
+    assert make_session(Server(config={**CONFIG, "maxCalls": 0})).limits.max_calls == 0
