@@ -6,7 +6,7 @@ import logging
 import threading
 import time
 from collections import deque
-from typing import Any, Protocol
+from typing import Any
 
 import httpx
 
@@ -22,31 +22,6 @@ CONFIG_TIMEOUT = 5.0
 RATE_LIMIT_MARGIN = 0.9
 
 
-class Clock(Protocol):
-    """Time source for rate limiting and backoff; tests substitute a fake."""
-
-    def monotonic(self) -> float:
-        """Returns the current time in seconds, from a clock that never goes backwards."""
-        ...
-
-    def sleep(self, seconds: float) -> None:
-        """Waits for ``seconds``."""
-        ...
-
-
-class _SystemClock:
-    """The real clock: ``time.monotonic`` and ``time.sleep``."""
-
-    def monotonic(self) -> float:
-        return time.monotonic()
-
-    def sleep(self, seconds: float) -> None:
-        time.sleep(seconds)
-
-
-SYSTEM_CLOCK: Clock = _SystemClock()
-
-
 class Session:
     """Request policy for one PxWeb connection.
 
@@ -54,12 +29,11 @@ class Session:
     retries transient failures with backoff, and maps error responses to :class:`APIError`.
     """
 
-    def __init__(self, http: httpx.Client, config_url: str, *, retries: int, clock: Clock = SYSTEM_CLOCK):
+    def __init__(self, http: httpx.Client, config_url: str, *, retries: int):
         """Creates a session sending through ``http``, reading limits from ``config_url`` and retrying up to ``retries`` times."""
         self._http = http
         self._config_url = config_url
         self._retries = retries
-        self._clock = clock
         self._lock = threading.Lock()
         self._limits: ServerLimits | None = None
         self._calls: deque[float] = deque()
@@ -94,13 +68,13 @@ class Session:
         with self._lock:
             limits = self._ensure_limits()
             max_calls = max(1, int(limits.max_calls * RATE_LIMIT_MARGIN))
-            now = self._clock.monotonic()
+            now = time.monotonic()
             while self._calls and now - self._calls[0] >= limits.time_window:
                 self._calls.popleft()
             if len(self._calls) >= max_calls:
-                self._clock.sleep(limits.time_window - (now - self._calls[0]))
+                time.sleep(limits.time_window - (now - self._calls[0]))
                 self._calls.popleft()
-            self._calls.append(self._clock.monotonic())
+            self._calls.append(time.monotonic())
 
     def send(self, method: str, url: str, **request_options: Any) -> httpx.Response:
         """Returns the response to a request sent under the server's rate limit, retrying transient failures.
@@ -115,11 +89,11 @@ class Session:
             except httpx.TransportError as error:
                 if attempt == self._retries:
                     raise APIError(f"{method} {url} failed: {error}") from error
-                self._clock.sleep(_retry_delay(None, attempt))
+                time.sleep(_retry_delay(None, attempt))
             else:
                 if response.status_code not in RETRY_STATUS or attempt == self._retries:
                     return _raise_for_error(method, url, response)
-                self._clock.sleep(_retry_delay(response, attempt))
+                time.sleep(_retry_delay(response, attempt))
             attempt += 1
 
 
