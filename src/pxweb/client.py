@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 import httpx
 
-from . import query as q
+from . import query as query_module
 from .jsonstat import to_records
 from .models import ServerLimits, TableInfo, TableMetadata
 from .session import Session
@@ -71,13 +71,15 @@ class PxWebClient:
         """Returns this client, so it can be used in a ``with`` block."""
         return self
 
-    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> None:
+    def __exit__(
+        self, exception_type: type[BaseException] | None, exception: BaseException | None, traceback: TracebackType | None
+    ) -> None:
         """Closes the client when the ``with`` block ends."""
         self.close()
 
     def _build_url(self, path: str = "") -> str:
         """Returns the URL of ``path`` within the database, with each segment percent-encoded."""
-        path = "/".join(quote(p) for p in path.strip("/").split("/") if p)
+        path = "/".join(quote(segment) for segment in path.strip("/").split("/") if segment)
         return f"{self.base_url}/{path}" if path else self.base_url
 
     # -- API ----------------------------------------------------------------
@@ -98,7 +100,7 @@ class PxWebClient:
 
         :param path: A folder within the database; empty for the top level.
         """
-        return [TableInfo.from_json(d) for d in self._session.send("GET", self._build_url(path)).json()]
+        return [TableInfo.from_json(entry) for entry in self._session.send("GET", self._build_url(path)).json()]
 
     def metadata(self, table: str) -> TableMetadata:
         """Returns the table's variables and values, fetched once and cached on the client.
@@ -109,7 +111,9 @@ class PxWebClient:
             self._meta[table] = TableMetadata.from_json(self._session.send("GET", self._build_url(table)).json())
         return self._meta[table]
 
-    def get_records(self, table: str, selections: Mapping[str, q.Selection] | None = None, *, codes: bool = False) -> list[dict[str, Any]]:
+    def get_records(
+        self, table: str, selections: Mapping[str, query_module.Selection] | None = None, *, codes: bool = False
+    ) -> list[dict[str, Any]]:
         """Returns the table's data as a list of records, one per cell.
 
         Variables not mentioned in ``selections`` are fully selected. Queries over the server's cell limit
@@ -122,8 +126,8 @@ class PxWebClient:
         :raises QueryError: If a selection matches no variable or value, or is ambiguous.
         :raises APIError: If the server returns an error.
         """
-        resolved = q.resolve(self.metadata(table), selections)
+        resolved = query_module.resolve(self.metadata(table), selections)
         records: list[dict[str, Any]] = []
-        for chunk in q.split(resolved, self.limits.cell_limit):
-            records.extend(to_records(self._post_query(table, [r.to_json() for r in chunk]), codes=codes))
+        for chunk in query_module.split(resolved, self.limits.cell_limit):
+            records.extend(to_records(self._post_query(table, [resolved_variable.to_json() for resolved_variable in chunk]), codes=codes))
         return records
