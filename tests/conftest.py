@@ -18,25 +18,25 @@ def load(name: str) -> Any:
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 
 
-def make_fake(**kwargs: Any) -> FakePxWeb:
-    """Returns a fake serving responses recorded from SiStat (stations 10,11 x first 2 periods x 13 measures) as database ``Data``."""
+def make_fake_server(**overrides: Any) -> FakePxWeb:
+    """Returns a fake server answering with responses recorded from SiStat (stations 10,11 x first 2 periods x 13 measures)."""
     return FakePxWeb(
         "Data",
         tables=load("tables.json"),
         metadata={TABLE: load("meta_0156101S.json")},
         data={TABLE: load("data_0156101S.json")},
-        **kwargs,
+        **overrides,
     )
 
 
 @pytest.fixture
-def fake() -> FakePxWeb:
+def fake_server() -> FakePxWeb:
     """A fake PxWeb server with the recorded SiStat responses."""
-    return make_fake()
+    return make_fake_server()
 
 
 @pytest.fixture
-def px(fake: FakePxWeb) -> Iterator[PxWebClient]:
-    """A client talking to ``fake``."""
-    with PxWebClient("https://example.test/api/v1", "Data", "en", transport=httpx.MockTransport(fake)) as c:
-        yield c
+def pxweb_client(fake_server: FakePxWeb) -> Iterator[PxWebClient]:
+    """A client talking to ``fake_server``."""
+    with PxWebClient("https://example.test/api/v1", "Data", "en", transport=httpx.MockTransport(fake_server)) as client:
+        yield client

@@ -17,31 +17,31 @@ class _Dimension:
     category_labels: Mapping[str, str]
 
 
-def _ordered_categories(dim: Mapping[str, Any]) -> list[str]:
+def _ordered_categories(dimension: Mapping[str, Any]) -> list[str]:
     """Returns the dimension's category codes in index order."""
-    index = dim["category"].get("index")
+    index = dimension["category"].get("index")
     if index is None:  # single-category dimension may omit index
-        return list(dim["category"]["label"])
+        return list(dimension["category"]["label"])
     if isinstance(index, list):
         return list(index)
     return sorted(index, key=index.__getitem__)
 
 
-def _expand_cells(obj: Any, n: int) -> list[Any]:
-    """Returns ``n`` cell values from a json-stat value or status: a dense list, a sparse {index: v} dict, or a single scalar.
+def _expand_cells(raw_cells: Any, cell_count: int) -> list[Any]:
+    """Returns ``cell_count`` cell values from a json-stat value or status: a dense list, a sparse {index: value} dict, or a single scalar.
 
-    A missing (``None``) ``obj`` gives ``n`` Nones.
+    A missing (``None``) ``raw_cells`` gives ``cell_count`` Nones.
     """
-    if obj is None:
-        return [None] * n
-    if isinstance(obj, list):
-        return obj
-    if isinstance(obj, dict):
-        out: list[Any] = [None] * n
-        for k, v in obj.items():
-            out[int(k)] = v
-        return out
-    return [obj] * n
+    if raw_cells is None:
+        return [None] * cell_count
+    if isinstance(raw_cells, list):
+        return raw_cells
+    if isinstance(raw_cells, dict):
+        cells: list[Any] = [None] * cell_count
+        for position, cell in raw_cells.items():
+            cells[int(position)] = cell
+        return cells
+    return [raw_cells] * cell_count
 
 
 def to_records(dataset: Mapping[str, Any], *, codes: bool = False) -> list[dict[str, Any]]:
@@ -53,32 +53,32 @@ def to_records(dataset: Mapping[str, Any], *, codes: bool = False) -> list[dict[
     :param dataset: The json-stat2 dataset.
     :param codes: Add a ``<label>_code`` column with the raw value code per dimension.
     """
-    ids: list[str] = dataset["id"]
+    dimension_ids: list[str] = dataset["id"]
     sizes: list[int] = dataset["size"]
-    n = 1
-    for s in sizes:
-        n *= s
+    cell_count = 1
+    for size in sizes:
+        cell_count *= size
 
-    dims: list[_Dimension] = []
-    for dim_id in ids:
-        dim = dataset["dimension"][dim_id]
-        cats = _ordered_categories(dim)
-        labels = dim["category"].get("label", {})
-        dims.append(_Dimension(label=dim.get("label", dim_id), category_codes=cats, category_labels=labels))
+    dimensions: list[_Dimension] = []
+    for dimension_id in dimension_ids:
+        dimension = dataset["dimension"][dimension_id]
+        category_codes = _ordered_categories(dimension)
+        labels = dimension["category"].get("label", {})
+        dimensions.append(_Dimension(label=dimension.get("label", dimension_id), category_codes=category_codes, category_labels=labels))
 
-    values = _expand_cells(dataset.get("value"), n)
-    statuses = _expand_cells(dataset.get("status"), n) if "status" in dataset else None
+    values = _expand_cells(dataset.get("value"), cell_count)
+    statuses = _expand_cells(dataset.get("status"), cell_count) if "status" in dataset else None
 
     records: list[dict[str, Any]] = []
-    for i, combo in enumerate(product(*(range(len(d.category_codes)) for d in dims))):
-        rec: dict[str, Any] = {}
-        for dim, j in zip(dims, combo, strict=True):
-            code = dim.category_codes[j]
-            rec[dim.label] = dim.category_labels.get(code, code)
+    for cell_position, category_positions in enumerate(product(*(range(len(dimension.category_codes)) for dimension in dimensions))):
+        record: dict[str, Any] = {}
+        for dimension, category_position in zip(dimensions, category_positions, strict=True):
+            code = dimension.category_codes[category_position]
+            record[dimension.label] = dimension.category_labels.get(code, code)
             if codes:
-                rec[f"{dim.label}_code"] = code
-        rec["value"] = values[i]
+                record[f"{dimension.label}_code"] = code
+        record["value"] = values[cell_position]
         if statuses is not None:
-            rec["status"] = statuses[i]
-        records.append(rec)
+            record["status"] = statuses[cell_position]
+        records.append(record)
     return records

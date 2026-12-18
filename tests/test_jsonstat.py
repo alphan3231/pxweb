@@ -3,9 +3,9 @@ from typing import Any
 from pxweb.jsonstat import to_records
 
 
-def ds(**kw: Any) -> dict[str, Any]:
-    """Returns a 2x2 json-stat2 dataset, with ``kw`` overriding its top-level keys."""
-    base = {
+def build_dataset(**overrides: Any) -> dict[str, Any]:
+    """Returns a 2x2 json-stat2 dataset, with ``overrides`` overriding its top-level keys."""
+    dataset = {
         "id": ["A", "B"],
         "size": [2, 2],
         "dimension": {
@@ -14,27 +14,27 @@ def ds(**kw: Any) -> dict[str, Any]:
         },
         "value": [1, 2, 3, 4],
     }
-    return base | kw
+    return dataset | overrides
 
 
 def test_row_major_order() -> None:
-    recs = to_records(ds())
-    assert [(r["Alpha"], r["Beta"], r["value"]) for r in recs] == [
+    records = to_records(build_dataset())
+    assert [(record["Alpha"], record["Beta"], record["value"]) for record in records] == [
         ("A one", "B one", 1),
         ("A one", "B two", 2),
         ("A two", "B one", 3),
         ("A two", "B two", 4),
     ]
-    assert "status" not in recs[0]
+    assert "status" not in records[0]
 
 
 def test_sparse_values_and_status() -> None:
-    recs = to_records(ds(value={"0": 1, "3": 4}, status={"1": "..."}))
-    assert [r["value"] for r in recs] == [1, None, None, 4]
-    assert [r["status"] for r in recs] == [None, "...", None, None]
+    records = to_records(build_dataset(value={"0": 1, "3": 4}, status={"1": "..."}))
+    assert [record["value"] for record in records] == [1, None, None, 4]
+    assert [record["status"] for record in records] == [None, "...", None, None]
 
 
 def test_index_order_is_respected() -> None:
-    d = ds()
-    d["dimension"]["A"]["category"]["index"] = {"a2": 0, "a1": 1}
-    assert [r["Alpha"] for r in to_records(d)][::2] == ["A two", "A one"]
+    dataset = build_dataset()
+    dataset["dimension"]["A"]["category"]["index"] = {"a2": 0, "a1": 1}
+    assert [record["Alpha"] for record in to_records(dataset)][::2] == ["A two", "A one"]

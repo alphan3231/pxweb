@@ -24,18 +24,18 @@ of Slovenia; for SiStat specifically, see [`sistat`](https://github.com/jprevc/s
 ```python
 from pxweb import PxWebClient
 
-with PxWebClient("https://pxweb.stat.si/SiStatData/api/v1", "Data", "en", user_agent="my-app/1.0") as px:
-    px.tables()                       # tables and folders at the database root
+with PxWebClient("https://pxweb.stat.si/SiStatData/api/v1", "Data", "en", user_agent="my-app/1.0") as client:
+    client.tables()                       # tables and folders at the database root
     # [TableInfo(id='0156101S.px', text='Average annual and monthly air temperatures [°C] by ...', ...), ...]
 
-    meta = px.metadata("0156101S.px")
-    for v in meta.variables:
-        print(v.code, "|", v.text, "|", v.value_texts[:3])
+    metadata = client.metadata("0156101S.px")
+    for variable in metadata.variables:
+        print(variable.code, "|", variable.text, "|", variable.value_texts[:3])
     # METEOROLOŠKA POSTAJA | METEOROLOGICAL STATION | ('SLOVENIA', 'Bilje', 'Bovec')
     # OBDOBJE, LETO | PERIOD, YEAR | ('1981-1990', '1991-2000', '2001-2010')
     # MERITVE | MEASURE | ('Average temperature - ANNUAL', 'January', 'February')
 
-    records = px.get_records(
+    records = client.get_records(
         "0156101S.px",
         {
             "METEOROLOGICAL STATION": ["Ljubljana, Bežigrad", "Maribor, Tabor"],
@@ -84,8 +84,8 @@ import httpx
 from pxweb import PxWebClient
 from pxweb.testing import FakePxWeb
 
-fake = FakePxWeb("Data", tables=[...], metadata={"T.px": meta}, data={"T.px": dataset})
-px = PxWebClient("https://example.test/api/v1", "Data", "en", transport=httpx.MockTransport(fake))
+fake_server = FakePxWeb("Data", tables=[...], metadata={"T.px": metadata}, data={"T.px": dataset})
+client = PxWebClient("https://example.test/api/v1", "Data", "en", transport=httpx.MockTransport(fake_server))
 ```
 
 ## Development

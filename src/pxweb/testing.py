@@ -60,24 +60,32 @@ class FakePxWeb:
 
 def slice_jsonstat(full: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
     """Returns the answer to the PxWeb query ``body``, sliced from the complete json-stat2 dataset ``full``."""
-    ids, sizes = full["id"], full["size"]
-    cats = [sorted(full["dimension"][d]["category"]["index"], key=full["dimension"][d]["category"]["index"].get) for d in ids]
-    sel: dict[int, list[str]] = {}
+    dimension_ids, sizes = full["id"], full["size"]
+    category_codes = [
+        sorted(full["dimension"][dimension_id]["category"]["index"], key=full["dimension"][dimension_id]["category"]["index"].get)
+        for dimension_id in dimension_ids
+    ]
+    selected_codes: dict[int, list[str]] = {}
     for item in body["query"]:
-        s = item["selection"]
-        d = ids.index(item["code"])
-        sel[d] = cats[d][: int(s["values"][0])] if s["filter"] == "top" else s["values"]
-    keep = [sel.get(d, cats[d]) for d in range(len(ids))]
-    strides = [1] * len(ids)
-    for d in range(len(ids) - 2, -1, -1):
-        strides[d] = strides[d + 1] * sizes[d + 1]
+        selection = item["selection"]
+        position = dimension_ids.index(item["code"])
+        selected_codes[position] = (
+            category_codes[position][: int(selection["values"][0])] if selection["filter"] == "top" else selection["values"]
+        )
+    kept_codes = [selected_codes.get(position, category_codes[position]) for position in range(len(dimension_ids))]
+    strides = [1] * len(dimension_ids)
+    for position in range(len(dimension_ids) - 2, -1, -1):
+        strides[position] = strides[position + 1] * sizes[position + 1]
 
-    values = [full["value"][sum(cats[d].index(c) * strides[d] for d, c in enumerate(combo))] for combo in product(*keep)]
-    out: dict[str, Any] = copy.deepcopy(dict(full))
-    out["size"] = [len(k) for k in keep]
-    for d, dim in enumerate(ids):
-        cat = out["dimension"][dim]["category"]
-        cat["index"] = {c: i for i, c in enumerate(keep[d])}
-        cat["label"] = {c: cat["label"][c] for c in keep[d]}
-    out["value"] = values
-    return out
+    values = [
+        full["value"][sum(category_codes[position].index(code) * strides[position] for position, code in enumerate(combination))]
+        for combination in product(*kept_codes)
+    ]
+    sliced: dict[str, Any] = copy.deepcopy(dict(full))
+    sliced["size"] = [len(codes) for codes in kept_codes]
+    for position, dimension_id in enumerate(dimension_ids):
+        category = sliced["dimension"][dimension_id]["category"]
+        category["index"] = {code: index for index, code in enumerate(kept_codes[position])}
+        category["label"] = {code: category["label"][code] for code in kept_codes[position]}
+    sliced["value"] = values
+    return sliced

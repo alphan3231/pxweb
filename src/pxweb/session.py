@@ -52,11 +52,11 @@ class Session:
             # One short attempt, no retries: the defaults are safe, and a broken config
             # endpoint must not delay the real request.
             try:
-                resp = self._http.get(self._config_url, timeout=CONFIG_TIMEOUT)
-                resp.raise_for_status()
-                self._limits = ServerLimits.from_config(resp.json())
-            except (httpx.HTTPError, ValueError, TypeError, AttributeError) as e:
-                log.warning("Could not read server limits from %s (%s); using defaults %s", self._config_url, e, DEFAULT_LIMITS)
+                response = self._http.get(self._config_url, timeout=CONFIG_TIMEOUT)
+                response.raise_for_status()
+                self._limits = ServerLimits.from_config(response.json())
+            except (httpx.HTTPError, ValueError, TypeError, AttributeError) as error:
+                log.warning("Could not read server limits from %s (%s); using defaults %s", self._config_url, error, DEFAULT_LIMITS)
                 self._limits = DEFAULT_LIMITS
         return self._limits
 
@@ -76,7 +76,7 @@ class Session:
                 self._calls.popleft()
             self._calls.append(time.monotonic())
 
-    def send(self, method: str, url: str, **kw: Any) -> httpx.Response:
+    def send(self, method: str, url: str, **request_options: Any) -> httpx.Response:
         """Returns the response to a request sent under the server's rate limit, retrying transient failures.
 
         :raises APIError: If the server answers with an error or the request keeps failing.
@@ -85,29 +85,29 @@ class Session:
         while True:
             self._acquire()
             try:
-                resp = self._http.request(method, url, **kw)
-            except httpx.TransportError as e:
+                response = self._http.request(method, url, **request_options)
+            except httpx.TransportError as error:
                 if attempt == self._retries:
-                    raise APIError(f"{method} {url} failed: {e}") from e
+                    raise APIError(f"{method} {url} failed: {error}") from error
                 time.sleep(_retry_delay(None, attempt))
             else:
-                if resp.status_code not in RETRY_STATUS or attempt == self._retries:
-                    return _raise_for_error(method, url, resp)
-                time.sleep(_retry_delay(resp, attempt))
+                if response.status_code not in RETRY_STATUS or attempt == self._retries:
+                    return _raise_for_error(method, url, response)
+                time.sleep(_retry_delay(response, attempt))
             attempt += 1
 
 
-def _raise_for_error(method: str, url: str, resp: httpx.Response) -> httpx.Response:
-    """Returns ``resp``, or raises :class:`APIError` if it is an error response."""
-    if resp.is_error:
-        body = resp.text.strip()[:200] or resp.reason_phrase
-        raise APIError(f"{method} {url} -> {resp.status_code}: {body}", resp.status_code)
-    return resp
+def _raise_for_error(method: str, url: str, response: httpx.Response) -> httpx.Response:
+    """Returns ``response``, or raises :class:`APIError` if it is an error response."""
+    if response.is_error:
+        body = response.text.strip()[:200] or response.reason_phrase
+        raise APIError(f"{method} {url} -> {response.status_code}: {body}", response.status_code)
+    return response
 
 
-def _retry_delay(resp: httpx.Response | None, attempt: int) -> float:
+def _retry_delay(response: httpx.Response | None, attempt: int) -> float:
     """Returns the ``Retry-After`` in whole seconds (capped) if the server sent one, otherwise exponential backoff."""
-    header = resp.headers.get("Retry-After", "").strip() if resp is not None else ""
+    header = response.headers.get("Retry-After", "").strip() if response is not None else ""
     if header.isascii() and header.isdigit():
         return min(float(header), MAX_RETRY_AFTER)
     return float(2**attempt)
